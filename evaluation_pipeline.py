@@ -1,12 +1,12 @@
 import pandas as pd
 import numpy as np
-from sklearn.model_selection import cross_validate, StratifiedKFold, train_test_split
+from sklearn.model_selection import cross_validate, StratifiedKFold, train_test_split, cross_val_predict
 from sklearn.pipeline import Pipeline
 from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import StandardScaler, OneHotEncoder
+from sklearn.preprocessing import StandardScaler, OneHotEncoder, PolynomialFeatures
 from sklearn.linear_model import LogisticRegression, RidgeClassifier
 from sklearn.dummy import DummyClassifier
-from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score
+from sklearn.metrics import accuracy_score, precision_score, recall_score, f1_score, classification_report
 
 NUMERIC_FEATURES = ["tenure", "monthly_charges", "total_charges",
                     "num_support_calls", "senior_citizen",
@@ -151,6 +151,47 @@ def recommend_model(results_df):
     print(results_df.to_string(index=False))
     print("\n=== Recommendation ===")
 
+
+# --- Challenge Extensions ---
+
+def run_per_class_analysis(models, X, y):
+    # Tier 1: Per-Class Analysis
+    print("\n--- Tier 1: Per-Class Analysis ---")
+    for name, model in models.items():
+        if "Dummy" in name: continue
+        y_pred = cross_val_predict(model, X, y, cv=5)
+        print(f"\nReport for {name}:")
+        print(classification_report(y, y_pred))
+
+def build_engineered_pipeline(model_object):
+    # Tier 2: Pipeline Factory with Feature Engineering
+    preprocessor = build_preprocessor()
+    return Pipeline([
+        ('preprocessor', preprocessor),
+        ('poly', PolynomialFeatures(degree=2, interaction_only=True, include_bias=False)),
+        ('classifier', model_object)
+    ])
+
+def custom_stratified_cv(X, y, model, k=5):
+    # Tier 3: Custom Cross-Validation Engine
+    y_reset = y.reset_index(drop=True)
+    X_reset = X.reset_index(drop=True)
+    idx_0 = y_reset[y_reset == 0].index.values.copy()
+    idx_1 = y_reset[y_reset == 1].index.values.copy()
+    np.random.seed(42)
+    np.random.shuffle(idx_0)
+    np.random.shuffle(idx_1)
+    f0, f1 = np.array_split(idx_0, k), np.array_split(idx_1, k)
+    scores = []
+    for i in range(k):
+        ts_idx = np.concatenate([f0[i], f1[i]])
+        tr_idx = np.concatenate([np.concatenate([f0[j] for j in range(k) if j != i]),
+                                 np.concatenate([f1[j] for j in range(k) if j != i])])
+        model.fit(X_reset.iloc[tr_idx], y_reset.iloc[tr_idx])
+        scores.append(f1_score(y_reset.iloc[ts_idx], model.predict(X_reset.iloc[ts_idx])))
+    return np.array(scores)
+
+
 if __name__ == "__main__":
     data = load_and_prepare()
     if data is not None:
@@ -184,6 +225,17 @@ if __name__ == "__main__":
                 
                 for metric, value in final_metrics.items():
                     print(f"Test {metric.capitalize()}: {value:.4f}")
+
+        # Adding Challenge Triggers
+        run_per_class_analysis(models, X_train, y_train)
+        
+        print("\n--- Tier 2: Feature Engineering ---")
+        eng_pipe = build_engineered_pipeline(LogisticRegression(max_iter=1000, class_weight='balanced'))
+        print(f"F1 with engineering: {cross_validate(eng_pipe, X_train, y_train, cv=5, scoring='f1')['test_score'].mean():.4f}")
+
+        print("\n--- Tier 3: Custom CV ---")
+        custom_scores = custom_stratified_cv(X_train, y_train, models['LogReg_default'], k=5)
+        print(f"Custom CV Mean F1: {custom_scores.mean():.4f}")
 """=== BUSINESS RECOMMENDATION ===
 Based on the experimental results, I recommend the RidgeClassifier model for deployment. 
 While the 'Dummy_most_frequent' baseline shows a higher accuracy (83.75%), it is 
